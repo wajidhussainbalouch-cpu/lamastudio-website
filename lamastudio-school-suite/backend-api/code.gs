@@ -1873,6 +1873,7 @@ function handleRequest(params) {
         if (params.campusId && String(params.campusId) !== 'main' && ['ownerListCampuses','ownerSaveCampus','ownerListCampusRecords','ownerSaveCampusRecord'].indexOf(action) === -1) {
             throw new Error('Campus-specific operations are not enabled yet. Existing main-campus records were not accessed.');
         }
+        if (['esheetCapability','esheetRegister','esheetLookup'].includes(action)) return {status:'success',result:lamaESheetAction_(params)};
         // Authenticate school administrators before resolving teacher-management credentials.
         // The API key remains server-side and is never returned to the browser.
         const teacherScoped = /^feeLedger(?:Read|Issue|Pay|Reverse)$/.test(action) || action === 'bulkAttendance' || action === 'clearStudentAttendanceDate' || (['list','add'].indexOf(action)!==-1 && params.collection === 'notifications') || action === 'syllabusSchoolProgress' || action === 'syllabusAdminProgress' || action === 'syllabusCreateDraft' || action === 'syllabusChangeStatus' || action === 'syllabusListPlans' || action === 'syllabusAdminReadPlan' || action === 'pingTeacher' || action === 'getSchoolConfig' || action === 'getTeacherManagementBootstrap' || action === 'getSchoolClassOptions' || action === 'addTeacher' ||
@@ -2246,7 +2247,7 @@ function doGet(e) {
     if (!params.action || params.action === 'health') {
         return jsonOut({ status: 'success', app: 'LamaStudio School Suite', message: 'Backend is running', build: 'admin-subscription-2026-10-25' });
     }
-    const blocked=['lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
+    const blocked=['esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
     if(blocked.indexOf(params.action)!==-1)return jsonOut({status:'error',message:'POST required for this action.'});
     return jsonOut(handleRequest(params));
 }
@@ -3200,4 +3201,58 @@ function lamaLessonPlanner_(p){
  if(!check||Number(check.version)!==next.version)throw Error('Save not confirmed. Refresh.');
  return safe(check);
  }finally{lock.releaseLock();}
+}
+
+// Private E-Sheet registry, in the existing school spreadsheet; never a public collection.
+function lamaESheetClass_(v){
+ const x=String(v||'').trim().toLowerCase().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)>=1776?c.charCodeAt(0)-1776:c.charCodeAt(0)-1632)).replace(/[\s._-]+/g,'').replace(/^(class|grade|std|جماعت)/,'').replace(/^(\d+)(st|nd|rd|th)$/,'$1');
+ return ({ix:'9',x:'10',xi:'11',xii:'12',firstyear:'11','1styear':'11',secondyear:'12','2ndyear':'12',ssc1:'9',ssc2:'10',hssc1:'11',hssc2:'12',matricpart1:'9',matricpart2:'10',interpart1:'11',interpart2:'12','نہم':'9','دہم':'10','گیارہویں':'11','بارہویں':'12'})[x]||x;
+}
+function lamaESheetAction_(p){
+ if((p.role||'school')!=='school')throw Error('School administrator required.');
+ const actor=verifySchoolAdminToken(p);
+ const school=findSchoolRow(getRegistrySheet(),r=>String(r.schoolId)===String(p.schoolId));
+ if(!school||school.obj.status!=='Active')throw Error('School unavailable.');
+ if(typeof lamaRequireModuleForVerifiedSchool_!=='function')throw Error('Examination module verification unavailable.');
+ lamaRequireModuleForVerifiedSchool_(p.schoolId,'examination');
+ if(p.action==='esheetCapability')return {linked:true};
+ const ss=SpreadsheetApp.openById(school.obj.sheetId),headers=['bookletId','payload','createdAt'];
+ if(p.action==='esheetLookup'){
+   const code=String(p.code||'').trim().toUpperCase().replace(/-/g,'');
+   if(!/^E[0-9A-F]{14}\d{2}$/.test(code))throw Error('Enter a linked E-Sheet page code.');
+   const sh=ss.getSheetByName('ESheetBooklets');if(!sh)throw Error('Booklet not found in your school.');
+   const rows=sh.getDataRange().getValues(),idx=rows[0].indexOf('bookletId'),pi=rows[0].indexOf('payload');
+   if(idx<0||pi<0)throw Error('E-Sheet registry headers invalid.');
+   const row=rows.slice(1).find(r=>String(r[idx])===code.slice(0,-2));
+   if(!row)throw Error('Booklet not found in your school.');
+   const d=JSON.parse(row[pi]),page=Number(code.slice(-2));
+   if(String(d.schoolId)!==String(p.schoolId)||page<1||page>d.pages)throw Error('Page not registered.');
+   return {bookletId:code.slice(0,-2),page,pages:d.pages,student:d.student,exam:d.exam,registeredAt:d.registeredAt};
+ }
+ if(p.action!=='esheetRegister')throw Error('Unknown E-Sheet action.');
+ assertSchoolWritable(p.schoolId);
+ const items=p.items,exam=p.exam||{},grade=lamaESheetClass_(exam.class);
+ const clean=(v,max)=>String(v||'').trim().slice(0,max);
+ const subject=clean(exam.subject,60),title=clean(exam.title,100),date=clean(exam.date,10),session=clean(exam.session,20),pages=Number(exam.pages);
+ if(!['9','10','11','12'].includes(grade)||!subject||!title||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||![4,12,34].includes(pages)||!['','Morning','Evening'].includes(session))throw Error('Choose class, exam title, subject, date and a valid booklet.');
+ if(!Array.isArray(items)||items.length<1||items.length>5)throw Error('Register 1–5 students per batch.');
+ const codes=new Set(),studentIds=new Set();
+ for(const item of items){if(!item||!/^E[0-9A-F]{14}$/.test(String(item.bookletId||''))||!item.studentId||codes.has(item.bookletId)||studentIds.has(String(item.studentId)))throw Error('Invalid or duplicate booklet or student.');codes.add(item.bookletId);studentIds.add(String(item.studentId))}
+ const lock=LockService.getScriptLock();lock.waitLock(15000);
+ try{
+   const info=getCollectionSheet({ss},'students'),students=info.sheet.getDataRange().getValues().slice(1).map(r=>rowToRecord(info.headers,r));
+   const sh=secureTab(ss,'ESheetBooklets',headers),values=sh.getDataRange().getValues();
+   if(headers.some((v,i)=>values[0][i]!==v))throw Error('E-Sheet registry headers invalid.');
+   const existing=new Set(values.slice(1).map(r=>String(r[0]))),now=new Date().toISOString(),batch=[];
+   for(const item of items){
+     if(existing.has(item.bookletId))throw Error('Booklet code already registered. Generate a fresh booklet.');
+     const student=students.find(s=>String(s.id)===String(item.studentId));
+     if(!student||lamaESheetClass_(student.class)!==grade)throw Error('Student not found in the selected class of this school.');
+     const snapshot={id:String(student.id),name:String(student.name||''),roll:String(student.enrlNo||student.admissionNo||student.studentCode||''),class:String(student.class||''),section:String(student.section||'')};
+     const payload={schoolId:String(p.schoolId),student:snapshot,exam:{title,subject,date,session,class:grade},pages,registeredAt:now,registeredBy:String(actor.id)};
+     batch.push([item.bookletId,JSON.stringify(payload),now]);
+   }
+   sh.getRange(sh.getLastRow()+1,1,batch.length,3).setValues(batch);SpreadsheetApp.flush();
+   return {booklets:batch.map(r=>r[0])};
+ }finally{lock.releaseLock()}
 }

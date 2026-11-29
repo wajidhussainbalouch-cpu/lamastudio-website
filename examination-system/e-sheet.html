@@ -20,7 +20,7 @@ function qr(text){
  if(!/^[A-Z0-9]{1,17}$/.test(text))throw Error('Invalid practice ID');
  const bits=[];const put=(n,k)=>{for(let i=k-1;i>=0;i--)bits.push((n>>>i)&1)};
  put(4,4);put(text.length,8);for(const c of text)put(c.charCodeAt(0),8);put(0,Math.min(4,152-bits.length));while(bits.length%8)bits.push(0);
- const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((a,b)=>a*2+b,0));while(data.length<19)data.push(data.length%2===0?236:17);
+ const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((a,b)=>a*2+b,0));for(let pad=0;data.length<19;pad++)data.push(pad%2===0?236:17);
  const mul=(a,b)=>{let z=0;while(b){if(b&1)z^=a;b>>=1;a<<=1;if(a&256)a^=285}return z};
  let g=[1],root=1;for(let i=0;i<7;i++){const n=Array(g.length+1).fill(0);g.forEach((v,j)=>{n[j]^=v;n[j+1]^=mul(v,root)});g=n;root=mul(root,2)}
  const rem=data.concat(Array(7).fill(0));for(let i=0;i<19;i++){const f=rem[i];g.forEach((v,j)=>rem[i+j]^=mul(v,f))}
@@ -40,7 +40,7 @@ function booklet(s){
  const pages=[];const page=(title,body,cover=false)=>{const number=pages.length+1;pages.push('<article class="page"><div class="sheethead">'+(cover&&logo?'<img class="schoollogo" src="'+esc(logo)+'" alt="School logo">':'')+'<div style="flex:1"><h2 class="coverTitle">'+(cover?esc(val('school')):'PRACTICE E-SHEET')+'</h2><p class="footnote">'+esc(title)+' · Class '+esc(val('cls'))+' · '+esc(val('subject')||'Subject not specified')+'</p></div>'+qr(id)+'</div>'+body+'<div class="footer"><span>Practice only · Not an official board document</span><span>'+id+' · '+number+' / '+total+'</span><span>lamastudio.pk</span></div></article>')};
  page('Candidate cover','<h3>Candidate information</h3><div class="identity">'+field('Student name',s.name)+field('Father / guardian',s.father)+field('Roll / enrollment',s.roll)+field('Subject',val('subject'))+field('Exam',val('exam'))+field('Date / session',val('date')+' '+val('session'))+'</div><div style="display:flex;gap:12mm"><div><b>Roll number (practice)</b>'+digitGrid(6)+'</div><div><b>Paper code</b>'+digitGrid(4)+'</div></div><div class="instructions small" style="margin-top:5mm"><b>Candidate instructions</b><br>Use blue or black ink. Fill only one MCQ bubble completely. Write each answer in the designated area and keep QR codes and margins clear. Do not write your name on inner pages. Use only the rough-work area for calculations.<br><span lang="ur" dir="rtl">جوابات مقررہ جگہ پر لکھیں۔ صرف نیلا یا کالا قلم استعمال کریں۔</span></div><div class="identity">'+field('Candidate signature','')+field('Invigilator signature','')+'</div>',true);
  page('Reserved page','<div class="reserved">DO NOT WRITE ON THIS PAGE</div>');
- page('MCQ response &amp; award sheet','<div class="instructions small">Fill one circle for each question. Use blue or black ink. Do not overwrite or mark the QR.</div>'+bubbles(Number(val('mcqs')))+'<h3>Practice examiner award sheet</h3><table class="award"><tr>'+['MCQs','Q2','Q3','Q4','Q5','Q6','Q7','Q8','Q9','Total'].map(x=>'<th>'+x+'</th>').join('')+'</tr><tr>'+Array.from({length:10},()=>'<td></td>').join('')+'</tr></table><p>Examiner signature: _________________________</p>');
+ page('MCQ response & award sheet','<div class="instructions small">Fill one circle for each question. Use blue or black ink. Do not overwrite or mark the QR.</div>'+bubbles(Number(val('mcqs')))+'<h3>Practice examiner award sheet</h3><table class="award"><tr>'+['MCQs','Q2','Q3','Q4','Q5','Q6','Q7','Q8','Q9','Total'].map(x=>'<th>'+x+'</th>').join('')+'</tr><tr>'+Array.from({length:10},()=>'<td></td>').join('')+'</tr></table><p>Examiner signature: _________________________</p>');
  page('Reserved page','<div class="reserved">DO NOT WRITE ON THIS PAGE</div>');
  if(full||compact){
  const shortPages=full?15:3,longPages=full?14:4;
@@ -57,7 +57,7 @@ $('cls').onchange=()=>{if(records.length)renderStudents()};
 $('all').onclick=()=>document.querySelectorAll('#students input').forEach(c=>c.checked=true);$('none').onclick=()=>document.querySelectorAll('#students input').forEach(c=>c.checked=false);
 if(mode){$('schoolMode').classList.remove('hidden');$('load').onclick=async()=>{try{
  $('loadStatus').textContent='Loading authorized school records…';records=[];loadedSchoolId='';$('students').replaceChildren();
- if(!window.LamaAPI){await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='/lamastudio-school-suite/js/api-client.js';s.onload=ok;s.onerror=fail;document.head.append(s)})}
+ if(typeof LamaAPI==='undefined'){await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='/lamastudio-school-suite/js/api-client.js';s.onload=ok;s.onerror=fail;document.head.append(s)})}
  const api=LamaAPI;const session=api.getSession('school');let auth;try{auth=JSON.parse(sessionStorage.getItem('lama_school_admin_auth')||'null')}catch{}
  if(!session?.schoolId||!auth?.token||String(auth.schoolId)!==String(session.schoolId))throw Error('Sign in as school administrator first: /lamastudio-school-suite/school-admin-login.html');
  sessionStorage.setItem('lamastudio_active_role','school');

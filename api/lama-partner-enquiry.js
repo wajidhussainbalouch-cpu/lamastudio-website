@@ -43,8 +43,25 @@ export default async function handler(req,res){
   if(!['LAMA School','LAMA Islamic School','LAMA International School','Undecided / discuss options'].includes(out.model))return res.status(400).json({ok:false,message:'Invalid school model'});
   if(!['Open a new school','Convert an existing school','Explore a joint venture'].includes(out.plan))return res.status(400).json({ok:false,message:'Invalid project type'});
   if(out.students && (!/^\d{1,5}$/.test(out.students)||Number(out.students)>5000))return res.status(400).json({ok:false,message:'Invalid student count'});
-  const key=process.env.BREVO_API_KEY;
-  if(!key)return res.status(503).json({ok:false,message:'Online submissions are not yet enabled. Use the email option.'});
+  const key=process.env.BREVO_API_KEY, turnstileSecret=process.env.PARTNER_TURNSTILE_SECRET;
+  if(!key||!turnstileSecret||!process.env.PARTNER_TURNSTILE_SITE_KEY){
+    return res.status(503).json({ok:false,message:'Online submissions are not yet enabled. Use the email option.'});
+  }
+  const token=clean(raw.turnstileToken,2048);
+  if(!token)return res.status(400).json({ok:false,message:'Complete the verification challenge'});
+  try{
+    const form=new URLSearchParams({secret:turnstileSecret,response:token});
+    const check=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
+      method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:form,
+      signal:AbortSignal.timeout(8000)
+    });
+    if(!check.ok)return res.status(503).json({ok:false,message:'Verification temporarily unavailable'});
+    const verified=await check.json();
+    if(!verified.success || !['lamaschools.lamastudio.pk','www.lamastudio.pk'].includes(verified.hostname)){
+      return res.status(400).json({ok:false,message:'Verification failed. Please try again'});
+    }
+  }catch(e){return res.status(503).json({ok:false,message:'Verification temporarily unavailable'});}
+
   const safe=Object.entries(out).map(([k,v])=>'<tr><th align="left" style="padding:8px;border:1px solid #ddd">'+escapeHtml(k)+'</th><td style="padding:8px;border:1px solid #ddd">'+escapeHtml(v)+'</td></tr>').join('');
   try{
     const result=await fetch('https://api.brevo.com/v3/smtp/email',{

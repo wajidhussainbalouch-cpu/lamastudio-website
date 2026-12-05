@@ -22,7 +22,7 @@ const startHTML='<html><body><h1>Page</h1></body></html>';
 const once=buildScript.inject(startHTML).content;
 const twice=buildScript.inject(once).content;
 assert.equal((twice.match(/ask-lama\.js/g)||[]).length,1,'No duplicate AskLama widget scripts');
-assert.match(once,/src="\/ask-lama\.js\?v=3"/);
+assert.match(once,/src="\/ask-lama\.js\?v=4"/);
 
 
 assert.match(css,/\.asklama-chat-box\s*\{[^}]*background:#f7faff;color:#102338/s);
@@ -88,6 +88,19 @@ vm.runInNewContext(client,{document,window,fetch:mockFetch,setTimeout,clearTimeo
 assert.ok(window.__askLamaUI);
 const ui=window.__askLamaUI;
 const $=id=>nodes.get(id);
+const widget=rootNodes.find(n=>n.className==='asklama-widget-container');
+const cssLink=rootNodes.find(n=>n.tagName==='link');
+assert.equal(widget.style.display,'none','Widget hidden while CSS loads');
+assert.equal(ui.isOpen(),false,'Dashboard must open with chat closed');
+assert.match(widget.innerHTML,/id='askLamaChatBox'[^>]*hidden style='display:none'/);
+assert.match(widget.innerHTML,/id='askLamaScrim'[^>]*hidden style='display:none'/);
+ui.setOpen(true);
+assert.equal(ui.isOpen(),false,'No chat overlay before styles load');
+ui.setOpen(false);
+cssLink.listeners.load();
+assert.equal(widget.style.display,'','Launcher visible after CSS loads');
+assert.equal(ui.isOpen(),false,'No automatic chat opening');
+assert.equal(document.body.classList.contains('asklama-open'),false);
 ui.setOpen(true);
 assert.equal(ui.isOpen(),true);
 assert.equal($('askLamaChatBox').attrs['aria-hidden'],'false');
@@ -150,6 +163,10 @@ async function clientChecks() {
   document.listeners.keydown({key:'Escape'});
   assert.equal(ui.isOpen(),false);
   assert.equal($('askLamaChatBox').attrs['aria-hidden'],'true');
+  assert.equal($('askLamaChatBox').hidden,true);
+  assert.equal($('askLamaChatBox').style.display,'none');
+  assert.equal($('askLamaScrim').hidden,true);
+  assert.equal(document.body.classList.contains('asklama-open'),false);
 }
 
 function makeResponse(){

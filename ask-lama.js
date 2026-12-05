@@ -1,18 +1,17 @@
-/* AskLama v2 — accessible, opaque chat powered by the same-origin AI endpoint. */
+/* AskLama v4 — prevent unstyled chat flashes on slow page loads. */
 (() => {
   'use strict';
   if (document.getElementById('askLamaChatBox')) return;
 
-  const stylesheet = document.createElement('link');
-  stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ask-lama.css?v=3';
-  document.head.appendChild(stylesheet);
-
+  // Keep all widget markup out of layout until its own stylesheet is ready.
+  // This must not rely on external CSS, which may arrive after the dashboard.
   const root = document.createElement('div');
   root.className = 'asklama-widget-container';
+  root.style.display = 'none';
+  let stylesReady = false, stylesLoading = false, pendingOpen = false;
   root.innerHTML = [
-    "<div class='asklama-scrim' id='askLamaScrim' aria-hidden='true'></div>",
-    "<section class='asklama-chat-box' id='askLamaChatBox' role='dialog' aria-modal='true' aria-label='AskLama chat' aria-hidden='true'>",
+    "<div class='asklama-scrim' id='askLamaScrim' aria-hidden='true' hidden style='display:none'></div>",
+    "<section class='asklama-chat-box' id='askLamaChatBox' role='dialog' aria-modal='true' aria-label='AskLama chat' aria-hidden='true' hidden style='display:none'>",
       "<div class='asklama-header'>",
         "<div class='asklama-heading'><strong>AskLama AI Guide</strong><small>LAMA Studio · Your digital assistant</small></div>",
         "<div class='asklama-header-actions'>",
@@ -31,7 +30,7 @@
       "</form>",
       "<div class='asklama-status' id='askLamaStatus' role='status' aria-live='polite'>Do not share passwords or personal school records.</div>",
     "</section>",
-    "<button type='button' class='asklama-mascot-btn' id='askLamaMascotBtn' aria-label='Open AskLama chat' title='Chat with AskLama'>",
+    "<button type='button' class='asklama-mascot-btn' id='askLamaMascotBtn' aria-label='Open AskLama chat' aria-expanded='false' aria-controls='askLamaChatBox' title='Chat with AskLama'>",
       "<img src='/ask-lama-3d.png' alt='' loading='lazy'>",
     "</button>"
   ].join('');
@@ -103,9 +102,19 @@
   }
 
   function setOpen(next) {
+    if (!stylesReady) {
+      pendingOpen = next;
+      if (next) loadStyles();
+      return;
+    }
     if (open === next) return;
     open = next;
     if (next) returnFocus = document.activeElement;
+    // Enforce hidden state independently of CSS, including cached/late styles.
+    chatBox.hidden = !next;
+    chatBox.style.display = next ? '' : 'none';
+    scrim.hidden = !next;
+    scrim.style.display = next ? '' : 'none';
     root.classList.toggle('is-open', next);
     chatBox.classList.toggle('active', next);
     scrim.classList.toggle('active', next);
@@ -124,8 +133,29 @@
     }
   }
 
+  function loadStyles() {
+    if (stylesReady || stylesLoading) return;
+    stylesLoading = true;
+    const stylesheet = document.createElement('link');
+    stylesheet.rel = 'stylesheet';
+    stylesheet.href = '/ask-lama.css?v=4';
+    stylesheet.addEventListener('load', () => {
+      stylesReady = true;
+      stylesLoading = false;
+      root.style.display = '';
+      if (pendingOpen) { pendingOpen = false; setOpen(true); }
+    });
+    stylesheet.addEventListener('error', () => {
+      stylesLoading = false;
+      pendingOpen = false;
+      root.style.display = 'none';
+      if (typeof stylesheet.remove === 'function') stylesheet.remove();
+    });
+    document.head.appendChild(stylesheet);
+  }
+
   window.toggleLamaChat = function(force) {
-    setOpen(typeof force === 'boolean' ? force : !open);
+    setOpen(typeof force === 'boolean' ? force : !(open || pendingOpen));
   };
 
   function bubble(text, kind) {
@@ -262,4 +292,5 @@
 
   // Expose a minimal test interface; this contains no credentials or secrets.
   window.__askLamaUI = {setOpen, handleUserMessage, isOpen:()=>open, isBusy:()=>busy};
+  loadStyles();
 })();

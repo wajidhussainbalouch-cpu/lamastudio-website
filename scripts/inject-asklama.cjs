@@ -5,7 +5,7 @@
  * Only the temporary build workspace changes; Git tracked pages remain untouched. */
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-const tag='<script defer src="/ask-lama.js?v=3"></script>';
+const tag='<script defer src="/ask-lama.js?v=4"></script>';
 const ignoreDirs=new Set(['.git','.github','.vercel','node_modules','dist','.next','coverage','__tests__','test','tests']);
 let scanned=0,added=0,updated=0,skipped=0,failed=0;
 function isPublic(relative){

@@ -1,6 +1,21 @@
 {
   "redirects": [
     {
+      "source": "/lamastudio-school-suite/super-admin-app",
+      "destination": "/super-admin/",
+      "permanent": false
+    },
+    {
+      "source": "/lamastudio-school-suite/super-admin-app/",
+      "destination": "/super-admin/",
+      "permanent": false
+    },
+    {
+      "source": "/lamastudio-school-suite/super-admin-app/index.html",
+      "destination": "/super-admin/",
+      "permanent": false
+    },
+    {
       "source": "/privacy-policy.html",
       "destination": "/privacy.html",
       "permanent": true
@@ -129,6 +144,19 @@
   "buildCommand": "node tests/seo-build.test.cjs && node scripts/inject-asklama.cjs && node scripts/seo-build.cjs",
   "outputDirectory": ".",
   "headers": [
+    {
+      "source": "/super-admin/:path*",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    },
     {
       "source": "/lamastudio-school-suite/portals/:path*",
       "headers": [

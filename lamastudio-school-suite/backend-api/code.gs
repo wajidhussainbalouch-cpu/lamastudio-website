@@ -47,7 +47,7 @@
 const REGISTRY_SHEET_NAME = 'Schools';
 const REGISTRY_HEADERS = [
     'schoolId', 'name', 'address', 'phone', 'principal', 'type', 'level', 'adminEmail',
-    'passwordHash', 'apiKey', 'sheetId', 'logo', 'coverPhoto', 'shortCode', 'plan', 'status', 'createdAt', 'subscriptionType', 'subscriptionStart', 'subscriptionEnd', 'subscriptionPrice', 'subscriptionPaidAt', 'subscriptionReference', 'subscriptionNotes', 'privateSub', 'feeOptional', 'offeredClassesJson', 'feeCategoriesJson'
+    'passwordHash', 'apiKey', 'sheetId', 'logo', 'coverPhoto', 'shortCode', 'plan', 'status', 'createdAt', 'subscriptionType', 'subscriptionStart', 'subscriptionEnd', 'subscriptionPrice', 'subscriptionPaidAt', 'subscriptionReference', 'subscriptionNotes', 'privateSub', 'feeOptional', 'offeredClassesJson', 'feeCategoriesJson', 'legacyPasswordEmailSalt', 'accountStatusReason', 'accountStatusUpdatedAt'
 ];
 // Super Admin password is initialized securely through Script Properties.
 // Never place a plaintext password in this source file.
@@ -332,7 +332,7 @@ function loginSchool(email, password) {
     const registry = getRegistrySheet();
     const match = findSchoolRow(registry, r => String(r.adminEmail).toLowerCase() === String(email).toLowerCase());
     if (!match) throw new Error('No account found with this email.');
-    if (hashPassword(password, match.obj.schoolId) !== match.obj.passwordHash && hashPassword(password, String(match.obj.adminEmail).toLowerCase()) !== match.obj.passwordHash) throw new Error('Incorrect password.');
+    if (hashPassword(password, match.obj.schoolId) !== match.obj.passwordHash && hashPassword(password, String(match.obj.legacyPasswordEmailSalt || match.obj.adminEmail).toLowerCase()) !== match.obj.passwordHash) throw new Error('Incorrect password.');
     if (match.obj.status !== 'Active') throw new Error('This account is blocked. Please contact LamaStudio support.');
 
     return {
@@ -541,7 +541,7 @@ function adminListSchools(adminApiKey) {
         out.push({
             schoolId: row.schoolId, name: row.name, adminEmail: row.adminEmail, phone: row.phone,
             type: row.type, level: row.level, status: row.status, plan: row.plan,
-            createdAt: row.createdAt, subscription: subscriptionView(row), studentCount, teacherCount
+            createdAt: row.createdAt, subscription: subscriptionView(row), studentCount, teacherCount, accountStatusReason: row.accountStatusReason || '', accountStatusUpdatedAt: row.accountStatusUpdatedAt || ''
         });
     }
     return out;
@@ -560,6 +560,7 @@ function subscriptionView(row) {
 function assertSchoolWritable(schoolId) {
     const match = findSchoolRow(getRegistrySheet(), r => String(r.schoolId) === String(schoolId));
     if (!match) throw new Error('School not found.');
+    if (match.obj.status !== 'Active') throw new Error('School account is not active.');
     if (subscriptionView(match.obj).readOnly) throw new Error('Subscription expired. This school is read-only; records are preserved. Contact LamaStudio to renew.');
 }
 function adminSetSubscription(adminApiKey, schoolId, details) {
@@ -589,15 +590,65 @@ function getSubscriptionStatus(schoolId, apiKey) {
     return subscriptionView(match.obj);
 }
 
-function adminSetStatus(adminApiKey, schoolId, status) {
-    authorizeAdmin(adminApiKey);
-    if (status !== 'Active' && status !== 'Blocked') throw new Error('Status must be Active or Blocked.');
-    const registry = getRegistrySheet();
-    const match = findSchoolRow(registry, r => r.schoolId === schoolId);
-    if (!match) throw new Error('School not found.');
-    const statusCol = match.headers.indexOf('status') + 1;
-    registry.getRange(match.rowIndex, statusCol).setValue(status);
-    return { schoolId, status };
+// School lifecycle: no spreadsheet, student, teacher or subscription data is destroyed.
+function adminSetStatus(adminApiKey,schoolId,status) {
+    // Legacy clients may still activate/block, but cannot restore archived/deleted
+    // accounts without the new explicit lifecycle confirmation.
+    if(!['Active','Blocked'].includes(status))throw Error('Use school account management for this status.');
+    return lamaAdminSchoolAccount_({adminApiKey,schoolId,operation:'status',newStatus:status,reason:'Legacy Super Admin status action',legacy:true});
+}
+function lamaAdminSchoolAccount_(p) {
+    authorizeAdmin(p.adminApiKey);
+    if(p.operation==='capability')return {version:1,softDelete:true};
+    const schoolId=String(p.schoolId||'').trim(),operation=String(p.operation||'');
+    if(!schoolId||!['email','status'].includes(operation))throw Error('Select a school and valid account action.');
+    const lock=LockService.getScriptLock();lock.waitLock(20000);
+    try {
+        const registry=getRegistrySheet(),match=findSchoolRow(registry,r=>String(r.schoolId)===schoolId);
+        if(!match)throw Error('School not found.');
+        const old=match.obj,status=String(old.status||''),email=String(old.adminEmail||'').trim().toLowerCase();
+        const reason=String(p.reason||'').trim(),now=new Date().toISOString();
+        if(!reason||reason.length>300)throw Error('Enter a reason (maximum 300 characters).');
+        if(!p.legacy&&String(p.confirmSchoolId||'')!==schoolId)throw Error('Confirm the exact school ID.');
+        if(!p.legacy&&String(p.expectedStatus||'')!==status)throw Error('School status changed. Refresh before continuing.');
+        const patch={},before={status,adminEmail:email},after={status,adminEmail:email};
+        if(operation==='email'){
+            if(['Archived','Deleted'].includes(status))throw Error('Restore the school before changing its email.');
+            if(String(p.expectedEmail||'').trim().toLowerCase()!==email)throw Error('School email changed. Refresh before continuing.');
+            const next=String(p.newEmail||'').trim().toLowerCase();
+            if(next.length>254||!/^[a-z0-9][a-z0-9.!#$%&'*+/=?^_`{|}~-]*@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(next))throw Error('Enter a valid email address.');
+            if(next===email)throw Error('The new email is unchanged.');
+            if(findSchoolRow(registry,r=>String(r.schoolId)!==schoolId&&String(r.adminEmail||'').trim().toLowerCase()===next))throw Error('This email is already registered to another school.');
+            if(applicationRows_().rows.some(x=>String(x.obj.adminEmail||'').trim().toLowerCase()===next&&['Pending Approval','Pending Activation'].includes(x.obj.status)))throw Error('A registration using this email is already pending.');
+            patch.adminEmail=next;
+            // Preserve legacy email-salted passwords without retaining the password itself.
+            if(!old.legacyPasswordEmailSalt)patch.legacyPasswordEmailSalt=email;
+            after.adminEmail=next;
+        }else{
+            const next=String(p.newStatus||'');
+            if(!['Active','Suspended','Blocked','Inactive','Archived','Deleted'].includes(next))throw Error('Invalid school status.');
+            if(next===status)throw Error('School already has this status.');
+            if(['Archived','Deleted'].includes(status)&&next!=='Active')throw Error('Restore this school before applying another status.');
+            if(p.legacy&&['Archived','Deleted'].includes(status))throw Error('Use the explicit Restore option.');
+            patch.status=next;after.status=next;
+        }
+        patch.accountStatusReason=reason;patch.accountStatusUpdatedAt=now;
+        // Invalidate any old email recovery links before changing account identity.
+        const props=PropertiesService.getScriptProperties();
+        if(operation==='email'||after.status!=='Active'){
+            for(const k of props.getKeys())if(k==='SCHOOL_RECOVERY_'+schoolId||k.startsWith('ADMIN_RECOVERY_'+schoolId+'_'))props.deleteProperty(k);
+        }
+        // Audit before mutation. If audit storage is unavailable, make no account change.
+        const ss=SpreadsheetApp.openById(old.sheetId);
+        writeAudit(ss,schoolId,{id:'super-admin',name:'LAMA Super Admin',role:'superAdmin'},'schoolAccount:'+operation,'schoolRegistry',schoolId,before,Object.assign({},after,{reason,recordedAt:now}));
+        // Only write changed cells; never overwrite unrelated school or subscription settings.
+        Object.entries(patch).forEach(([k,v])=>{
+            const col=match.headers.indexOf(k)+1;if(col<=0)throw Error('Registry header missing: '+k);
+            registry.getRange(match.rowIndex,col).setValue(v);
+        });
+        SpreadsheetApp.flush();
+        return {schoolId,status:after.status,adminEmail:after.adminEmail,recordsPreserved:true,updatedAt:now};
+    }finally{lock.releaseLock()}
 }
 
 /** Generates a brand-new password for a school's login and emails it to their registered admin email. */
@@ -616,7 +667,7 @@ function requestAdministratorRecovery_(p){
   const props=PropertiesService.getScriptProperties(),links=[];
   for(const entry of active){
     const token=Utilities.getUuid()+Utilities.getUuid(),key='ADMIN_RECOVERY_'+match.obj.schoolId+'_'+entry.obj.id;
-    props.setProperty(key,JSON.stringify({digest:hashPassword(token,'administrator-recovery'),expires:Date.now()+15*60*1000}));
+    props.setProperty(key,JSON.stringify({email,digest:hashPassword(token,'administrator-recovery'),expires:Date.now()+15*60*1000}));
     links.push(entry.obj.displayName+' ('+entry.obj.username+'):\nhttps://www.lamastudio.pk/lamastudio-school-suite/school-admin-login.html?adminRecovery='+encodeURIComponent(match.obj.schoolId)+'&account='+encodeURIComponent(entry.obj.id)+'&token='+encodeURIComponent(token));
   }
   try{
@@ -634,6 +685,7 @@ function completeAdministratorRecovery_(p){
     if(!record||Date.now()>record.expires||record.digest!==hashPassword(token,'administrator-recovery'))throw new Error('Recovery link is invalid or expired.');
     const school=findSchoolRow(getRegistrySheet(),r=>String(r.schoolId)===schoolId&&String(r.status)==='Active');
     if(!school)throw new Error('School unavailable.');
+    if(record.email!==String(school.obj.adminEmail||'').trim().toLowerCase())throw Error('Recovery link is outdated. Request a new link.');
     const u=adminUsers(schoolId),entry=u.items.find(x=>String(x.obj.id)===accountId&&x.obj.status==='Active');
     if(!entry)throw new Error('Administrator account unavailable.');
     const salt=Utilities.getUuid(),next=Object.assign({},entry.obj,{salt,passwordHash:hashPassword(password,salt),version:(Number(entry.obj.version)||1)+1,updatedAt:new Date().toISOString()});
@@ -658,7 +710,7 @@ function requestSchoolPasswordRecovery_(p) {
       const token=Utilities.getUuid()+Utilities.getUuid();
       const digest=hashPassword(token,'school-recovery');
       const key='SCHOOL_RECOVERY_'+match.obj.schoolId;
-      props.setProperty(key,JSON.stringify({digest,expires:Date.now()+15*60*1000}));
+      props.setProperty(key,JSON.stringify({email,digest,expires:Date.now()+15*60*1000}));
       const url='https://www.lamastudio.pk/lamastudio-school-suite/school-admin-login.html?recovery='+encodeURIComponent(match.obj.schoolId)+'&token='+encodeURIComponent(token);
       try{MailApp.sendEmail({to:email,subject:'LAMA School Suite - reset your school password',body:'A password reset was requested for your school. Open this link within 15 minutes:\n'+url+'\n\nIf you did not request this, ignore the email. Your existing password remains unchanged.'});}
       catch(err){props.deleteProperty(key);throw new Error('Recovery email could not be sent. Please try again later.');}
@@ -676,6 +728,7 @@ function completeSchoolPasswordRecovery_(p){
     if(!record||Date.now()>record.expires||record.digest!==hashPassword(token,'school-recovery'))throw new Error('Recovery link is invalid or expired. Request a new one.');
     const registry=getRegistrySheet(),match=findSchoolRow(registry,r=>String(r.schoolId)===schoolId&&String(r.status)==='Active');
     if(!match)throw new Error('School is not available.');
+    if(record.email!==String(match.obj.adminEmail||'').trim().toLowerCase())throw Error('Recovery link is outdated. Request a new link.');
     registry.getRange(match.rowIndex,match.headers.indexOf('passwordHash')+1).setValue(hashPassword(password,schoolId));
     props.deleteProperty(key);
     return {message:'School password updated. Sign in using your new password.'};
@@ -2198,6 +2251,7 @@ function handleRequest(params) {
                 return { status: 'success', subscription: getSubscriptionStatus(params.schoolId, params.apiKey) };
             case 'adminListSchools':
                 return { status: 'success', schools: adminListSchools(params.adminApiKey) };
+            case 'adminSchoolAccount': return {status:'success',result:lamaAdminSchoolAccount_(params)};
             case 'adminSetStatus':
                 return { status: 'success', result: adminSetStatus(params.adminApiKey, params.schoolId, params.newStatus) };
             case 'adminResetPassword':
@@ -2247,7 +2301,7 @@ function doGet(e) {
     if (!params.action || params.action === 'health') {
         return jsonOut({ status: 'success', app: 'LamaStudio School Suite', message: 'Backend is running', build: 'admin-subscription-2026-10-25' });
     }
-    const blocked=['esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
+    const blocked=['adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
     if(blocked.indexOf(params.action)!==-1)return jsonOut({status:'error',message:'POST required for this action.'});
     return jsonOut(handleRequest(params));
 }

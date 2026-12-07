@@ -2251,6 +2251,7 @@ function handleRequest(params) {
                 return { status: 'success', subscription: getSubscriptionStatus(params.schoolId, params.apiKey) };
             case 'adminListSchools':
                 return { status: 'success', schools: adminListSchools(params.adminApiKey) };
+            case 'adminPurgeTestSchool': return {status:'success',result:lamaAdminPurgeTestSchool_(params)};
             case 'adminSchoolAccount': return {status:'success',result:lamaAdminSchoolAccount_(params)};
             case 'adminSetStatus':
                 return { status: 'success', result: adminSetStatus(params.adminApiKey, params.schoolId, params.newStatus) };
@@ -2301,7 +2302,7 @@ function doGet(e) {
     if (!params.action || params.action === 'health') {
         return jsonOut({ status: 'success', app: 'LamaStudio School Suite', message: 'Backend is running', build: 'admin-subscription-2026-10-25' });
     }
-    const blocked=['adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
+    const blocked=['adminPurgeTestSchool','adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
     if(blocked.indexOf(params.action)!==-1)return jsonOut({status:'error',message:'POST required for this action.'});
     return jsonOut(handleRequest(params));
 }
@@ -3309,4 +3310,47 @@ function lamaESheetAction_(p){
    sh.getRange(sh.getLastRow()+1,1,batch.length,3).setValues(batch);SpreadsheetApp.flush();
    return {booklets:batch.map(r=>r[0])};
  }finally{lock.releaseLock()}
+}
+
+// Deliberate test-school purge. Registry entry is permanently removed, while
+// DriveApp moves only its verified school spreadsheet to Trash (not hard erase).
+function lamaAdminPurgeTestSchool_(p){
+    authorizeAdmin(p.adminApiKey);
+    if(p.operation==='capability')return {version:1,driveDisposition:'trash'};
+    if(p.operation!=='purge')throw Error('Unknown test-school removal operation.');
+    const id=String(p.schoolId||'').trim(),reason=String(p.reason||'').trim();
+    if(!id||String(p.confirmSchoolId||'')!==id||p.confirmPhrase!=='DELETE TEST SCHOOL'||p.testSchoolConfirmed!==true)throw Error('Test school, exact School ID and deletion phrase must be confirmed.');
+    if(!reason||reason.length>300)throw Error('Provide a reason (maximum 300 characters).');
+    const props=PropertiesService.getScriptProperties();
+    const password=String(p.superAdminPassword||'');
+    if(!password||password.length>512||hashPassword(password,'SUPERADMIN')!==props.getProperty('SUPERADMIN_PASSWORD_HASH'))throw Error('Incorrect Super Admin password.');
+    const lock=LockService.getScriptLock();lock.waitLock(20000);
+    try{
+        const registry=getRegistrySheet(),match=findSchoolRow(registry,r=>String(r.schoolId)===id);
+        if(!match)throw Error('School not found. Refresh the registry.');
+        const old=match.obj,status=String(old.status||'');
+        if(!['Archived','Deleted'].includes(status)||status!==String(p.expectedStatus||''))throw Error('First remove or recoverably delete the school, then refresh.');
+        if(String(old.subscriptionType||'').toLowerCase()==='paid'||old.subscriptionPaidAt||old.subscriptionReference||['monthly','annual','paid'].includes(String(old.plan||'').toLowerCase()))throw Error('Paid or payment-linked schools are not eligible for test-school purge.');
+        const sheetId=String(old.sheetId||''),masterId=String(props.getProperty('MASTER_SHEET_ID')||'');
+        if(!sheetId||!masterId||sheetId===masterId)throw Error('Unsafe school database reference. No file was removed.');
+        if(findSchoolRow(registry,r=>String(r.schoolId)!==id&&String(r.sheetId||'')===sheetId))throw Error('Database is shared by another registered school. Removal refused.');
+        const file=DriveApp.getFileById(sheetId);
+        if(file.getMimeType()!=='application/vnd.google-apps.spreadsheet')throw Error('School database is not a Google spreadsheet.');
+        const folderId=getSchoolDatabaseFolder_().getId(),parents=file.getParents();let belongs=false;
+        while(parents.hasNext())if(parents.next().getId()===folderId)belongs=true;
+        if(!belongs)throw Error('Database is not in the configured school database folder. Removal refused.');
+        // Keep an audit trail in the master, not in the database being removed.
+        const master=SpreadsheetApp.openById(masterId),log=secureTab(master,'TestSchoolRemovalAudit',['timestamp','schoolId','event','details']);
+        const details=JSON.stringify({schoolId:id,databaseId:sheetId,reason,previousStatus:status,records:'Drive Trash',emailReleased:true});
+        log.appendRow([new Date().toISOString(),id,'PURGE_REQUEST',details]);SpreadsheetApp.flush();
+        for(const k of props.getKeys())if(k==='SCHOOL_RECOVERY_'+id||k.startsWith('ADMIN_RECOVERY_'+id+'_'))props.deleteProperty(k);
+        if(!file.isTrashed())file.setTrashed(true);
+        if(!file.isTrashed())throw Error('Drive did not confirm Trash. Registry retained.');
+        // Recheck the exact row after the Drive operation before deleting it.
+        const fresh=findSchoolRow(registry,r=>String(r.schoolId)===id);
+        if(!fresh||String(fresh.obj.sheetId)!==sheetId||!['Archived','Deleted'].includes(String(fresh.obj.status)))throw Error('Registry changed during removal. Database is in Trash; contact support before continuing.');
+        registry.deleteRow(fresh.rowIndex);SpreadsheetApp.flush();
+        log.appendRow([new Date().toISOString(),id,'PURGE_COMPLETED',details]);
+        return {schoolId:id,registryRemoved:true,databaseTrashed:true,driveDisposition:'trash'};
+    }finally{lock.releaseLock()}
 }

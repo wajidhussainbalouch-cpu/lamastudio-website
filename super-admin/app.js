@@ -24,7 +24,7 @@ async function manageSchool(school){
  const area=el('schools');area.replaceChildren();const back=document.createElement('button');back.textContent='← All schools';back.onclick=refresh;area.append(back);
  const heading=document.createElement('h2');heading.textContent=school.name;area.append(heading);
  accountControls_(area,school);
- if(['Archived','Deleted'].includes(school.status))return;
+ if(['Archived','Deleted'].includes(school.status)){testSchoolPurgeControls_(area,school);return;}
  const form=document.createElement('div');form.className='card';area.append(form);
  const sub=document.createElement('h3');sub.textContent='Subscription';form.append(sub);
  const type=document.createElement('select');for(const value of ['Free','Trial','Paid','Unclassified']){const option=document.createElement('option');option.value=value;option.textContent=value;type.append(option)}type.value=school.subscription?.type||'Unclassified';form.append(type);
@@ -101,4 +101,31 @@ function accountControls_(area,school){
  for(const [next,label] of options){const btn=document.createElement('button');btn.textContent=label;btn.className=['Archived','Deleted','Blocked'].includes(next)?'danger-action':'';btn.disabled=true;btn.onclick=()=>change('status',next);actions.append(btn);buttons.push({btn,next})}
  update();
  call('adminSchoolAccount',{adminApiKey:key,operation:'capability'}).then(r=>{if(r.result?.version!==1)throw Error('Unsupported server version');ready=true;readiness.textContent='Account management available.';update()}).catch(()=>{readiness.textContent='New account controls require the updated Apps Script backend. No account change has been made.';update()});
+}
+
+function testSchoolPurgeControls_(area,school){
+ const card=document.createElement('section');card.className='card account-controls purge-card';area.append(card);
+ const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;card.append(e);return e};
+ add('h3','Permanent removal from ERP — test schools only');
+ add('p','This removes the school registry entry and releases its registered email. Its own Google spreadsheet is moved to Drive Trash, not immediately erased from Google Drive. Normal Restore will no longer work. Paid or payment-linked schools are not eligible.');
+ const ready=add('p','Checking removal availability…');
+ const label=add('label','');const check=document.createElement('input');check.type='checkbox';check.className='test-confirm';label.append(check,document.createTextNode(' I verified this is an unwanted test school, not a genuine school or the public demo.'));
+ const field=(labelText,type,placeholder)=>{const l=add('label',labelText);const input=document.createElement('input');input.type=type;input.placeholder=placeholder;input.autocomplete='off';l.append(input);return input};
+ const id=field('Enter exact School ID: '+school.schoolId,'text',school.schoolId);
+ const phrase=field('Type DELETE TEST SCHOOL','text','DELETE TEST SCHOOL');
+ const reason=field('Reason for permanent removal','text','Unwanted test registration');reason.maxLength=300;
+ const pass=field('Confirm your Super Admin password','password','Super Admin password');pass.autocomplete='current-password';
+ const button=add('button','Permanently remove test school');button.className='danger-action';button.disabled=true;
+ let available=false,busy=false;
+ const update=()=>{button.disabled=!available||busy||!check.checked||id.value.trim()!==String(school.schoolId)||phrase.value!=='DELETE TEST SCHOOL'||!reason.value.trim()||!pass.value;};
+ for(const input of [check,id,phrase,reason,pass])input.addEventListener('input',update);
+ button.onclick=async()=>{
+  if(button.disabled||!key)return;
+  if(!confirm('Remove '+school.name+' from the ERP permanently and move its database to Google Drive Trash? Normal Restore will no longer be available.'))return;
+  busy=true;update();const password=pass.value;pass.value='';
+  try{const response=await call('adminPurgeTestSchool',{adminApiKey:key,operation:'purge',schoolId:school.schoolId,expectedStatus:school.status,confirmSchoolId:id.value.trim(),confirmPhrase:phrase.value,testSchoolConfirmed:check.checked,reason:reason.value.trim(),superAdminPassword:password});const r=response.result;if(!r||r.schoolId!==school.schoolId||!r.registryRemoved||!r.databaseTrashed)throw Error('Removal was not confirmed by the server. Refresh before retrying.');await refresh();message('Test school removed from ERP. Its database is in Google Drive Trash.')}
+  catch(err){message('Removal not confirmed: '+err.message+' Refresh and check the removed schools list before retrying.')}
+  finally{busy=false;update()}
+ };
+ call('adminPurgeTestSchool',{adminApiKey:key,operation:'capability'}).then(r=>{if(r.result?.version!==1)throw Error('Unavailable');available=true;ready.textContent='Protected test-school removal available.';update()}).catch(()=>{ready.textContent='Update and deploy the Master Backend to enable permanent removal.';update()});
 }

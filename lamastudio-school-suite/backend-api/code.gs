@@ -2251,6 +2251,7 @@ function handleRequest(params) {
                 return { status: 'success', subscription: getSubscriptionStatus(params.schoolId, params.apiKey) };
             case 'adminListSchools':
                 return { status: 'success', schools: adminListSchools(params.adminApiKey) };
+            case 'adminResendSchoolApproval': return {status:'success',result:lamaResendSchoolApproval_(params)};
             case 'adminPurgeTestSchool': return {status:'success',result:lamaAdminPurgeTestSchool_(params)};
             case 'adminSchoolAccount': return {status:'success',result:lamaAdminSchoolAccount_(params)};
             case 'adminSetStatus':
@@ -2302,7 +2303,7 @@ function doGet(e) {
     if (!params.action || params.action === 'health') {
         return jsonOut({ status: 'success', app: 'LamaStudio School Suite', message: 'Backend is running', build: 'admin-subscription-2026-10-25' });
     }
-    const blocked=['adminPurgeTestSchool','adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
+    const blocked=['adminResendSchoolApproval','adminPurgeTestSchool','adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
     if(blocked.indexOf(params.action)!==-1)return jsonOut({status:'error',message:'POST required for this action.'});
     return jsonOut(handleRequest(params));
 }
@@ -2537,6 +2538,46 @@ function saveApplicationLogo_(data,requestId){
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK,DriveApp.Permission.VIEW);
   return 'https://drive.google.com/uc?export=view&id='+encodeURIComponent(file.getId());
 }
+
+// Official approval mail. Never fall back to the owner's personal Gmail.
+function lamaSchoolApprovalMail_(to,subject,body){
+ const key=String(PropertiesService.getScriptProperties().getProperty('BREVO_API_KEY')||'').trim();
+ if(!key)throw Error('BREVO_API_KEY is not configured in Master Backend Script Properties.');
+ const email=String(to||'').trim();
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Invalid registered email.');
+ const address='info@lamastudio.pk';
+ const payload={sender:{name:'LAMA School Suite',email:address},replyTo:{name:'LAMA Studio Support',email:address},to:[{email}],subject,textContent:body+'\n\nKind regards,\nLAMA School Suite\nA product of LAMA Studio\nSoftware • Education • Innovation\nhttps://www.lamastudio.pk\nSupport: info@lamastudio.pk'};
+ let response;
+ try{response=UrlFetchApp.fetch('https://api.brevo.com/v3/smtp/email',{method:'post',contentType:'application/json',headers:{'api-key':key,accept:'application/json'},payload:JSON.stringify(payload),muteHttpExceptions:true,followRedirects:false});}
+ catch(_){throw Error('Brevo send outcome uncertain. Check transactional logs before retrying.');}
+ const status=response.getResponseCode();
+ if(status<200||status>=300)throw Error('Brevo rejected email (HTTP '+status+'). Check sender, API key and transactional logs.');
+ let result;try{result=JSON.parse(response.getContentText())}catch(_){throw Error('Brevo response could not be confirmed. Check transactional logs.');}
+ if(!result.messageId)throw Error('Brevo acceptance not confirmed. Check transactional logs.');
+ return {accepted:true};
+}
+function lamaSendApprovedSchoolMail_(email,schoolId){
+ return lamaSchoolApprovalMail_(email,'LAMA School Suite | Your school account is approved','Dear School Administrator,\n\nYour school registration has been approved. Your school and administrator accounts are active.\n\nSchool ID: '+schoolId+'\n\nSign in using the administrator username and password you chose during registration:\nhttps://www.lamastudio.pk/lamastudio-school-suite/school-admin-login.html\n\nFor school owner access:\nhttps://www.lamastudio.pk/lamastudio-school-suite/login.html\n\nNever share your password. If you need assistance, reply to this email.');
+}
+function lamaResendSchoolApproval_(p){
+ authorizeAdmin(p.adminApiKey);
+ const id=String(p.requestId||'').trim(),lock=LockService.getScriptLock();
+ if(!lock.tryLock(15000))throw Error('Approval email is busy.');
+ try{
+  const a=applicationRows_(),row=a.rows.find(x=>String(x.obj.requestId)===id&&x.obj.status==='Active');
+  if(!row||!row.obj.schoolId)throw Error('Active approved application not found.');
+  const school=findSchoolRow(getRegistrySheet(),r=>String(r.schoolId)===String(row.obj.schoolId)&&r.status==='Active');
+  if(!school)throw Error('School is not active or has been removed.');
+  const cache=CacheService.getScriptCache(),rate='LAMA_APPROVAL_MAIL_'+school.obj.schoolId;
+  if(cache.get(rate))throw Error('Approval email recently requested. Check Brevo logs before retrying.');
+  cache.put(rate,'1',120);
+  try{lamaSendApprovedSchoolMail_(school.obj.adminEmail,school.obj.schoolId);}
+  catch(e){setApplication_(a.sh,a.headers,row.index,{notification:'Approval email not confirmed: '+e.message});throw e;}
+  setApplication_(a.sh,a.headers,row.index,{notification:'Approval email accepted by Brevo'});
+  return {accepted:true};
+ }finally{lock.releaseLock();}
+}
+
 function reviewApplication_(key,id,decision){
   authorizeAdmin(key);
   if(!['Approve','Reject'].includes(decision))throw Error('Invalid decision.');
@@ -2559,14 +2600,15 @@ function reviewApplication_(key,id,decision){
       const admin={id:genId('adm'),username:String(o.adminUsername).toLowerCase(),displayName:String(o.adminDisplayName),passwordHash:String(o.adminPasswordHash),salt:String(o.adminPasswordSalt),status:'Active',version:1,createdAt:now,updatedAt:now};
       users.sh.appendRow(recordToRow(users.headers,admin));
       setApplication_(a.sh,a.headers,row.index,{status:'Active',reviewedAt:now,activatedAt:now,schoolId:school.schoolId,adminPasswordHash:'',adminPasswordSalt:'',schoolPasswordHash:'',logoData:'',notification:'School and administrator activated'});
-      try{MailApp.sendEmail({to:o.adminEmail,subject:'LamaStudio School Suite: Account approved',body:'Your school account is active. Sign in using your School ID '+school.schoolId+' and the administrator ID and password you chose during registration. Never share your password.'});}catch(emailError){setApplication_(a.sh,a.headers,row.index,{notification:'Activated; approval email failed: '+emailError.message});}
-      return {status:'Active',schoolId:school.schoolId};
+      let notification='Approval email accepted by Brevo';try{lamaSendApprovedSchoolMail_(o.adminEmail,school.schoolId);}catch(emailError){notification='Activated; approval email not confirmed: '+emailError.message;}
+      setApplication_(a.sh,a.headers,row.index,{notification});
+      return {status:'Active',schoolId:school.schoolId,notification};
     }
     const token=Utilities.getUuid()+Utilities.getUuid();
     const hash=hashInvitation_(token),expires=new Date(Date.now()+48*3600000).toISOString();
     const url='https://www.lamastudio.pk/lamastudio-school-suite/activate-school.html?requestId='+encodeURIComponent(id)+'&token='+encodeURIComponent(token);
     // Email first. A failed email leaves the request pending, without an unusable approval.
-    MailApp.sendEmail({to:row.obj.adminEmail,subject:'Activate your LamaStudio School Suite account',body:'Your school registration has been approved. Open this private link within 48 hours to set your own administrator password:\n'+url+'\n\nDo not share this link. If you did not apply, ignore this message.'});
+    lamaSchoolApprovalMail_(row.obj.adminEmail,'LAMA School Suite | Activate your school account','Your school registration has been approved. Open this private link within 48 hours to set your own administrator password:\n'+url+'\n\nDo not share this link. If you did not apply, ignore this message.');
     setApplication_(a.sh,a.headers,row.index,{status:'Pending Activation',reviewedAt:new Date().toISOString(),tokenHash:hash,expiresAt:expires,notification:'Activation email sent'});
     return {status:'Pending Activation'};
   }finally{lock.releaseLock();}

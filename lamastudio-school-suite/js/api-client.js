@@ -36,7 +36,7 @@ const LamaAPI = (() => {
     return { role:'school', schoolId:session.schoolId, apiKey:session.apiKey };
   }
   async function callApi(action, payload = {}, method = 'POST') {
-    const schoolScoped = ['esheetCapability','esheetRegister','esheetLookup','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy'].includes(action) || (['list','get','add','update','remove'].includes(action) && payload.collection==='teacherAttendance' && activeRole()==='school') || /^feeLedger(?:Read|Issue|Pay|Reverse)$/.test(action) || action === 'bulkAttendance' || action === 'clearStudentAttendanceDate' || (['list','add'].includes(action) && payload.collection === 'notifications' && activeRole()==='school' && !!sessionStorage.getItem('lama_school_admin_auth')) || action === 'syllabusAdminReadPlan' || action === 'pingTeacher' || action === 'getSchoolConfig' || action === 'getSchoolClassOptions' || action === 'getTeacherManagementBootstrap' || action === 'addTeacher' || (['list','get','add','create','update','remove','delete'].includes(action) && payload.collection === 'teachers') || (action === 'list' && ['students','attendance'].includes(payload.collection) && (activeRole()==='school' && (getSession()?.role === 'school' || !!sessionStorage.getItem('lama_school_admin_auth'))));
+    const schoolScoped = ['financeRead','financePeople','financeAdd','financeVoid','financeSavePerson'].includes(action) || (['list','get','add','update','remove'].includes(action)&&payload.collection==='fees'&&activeRole()==='school') || ['esheetCapability','esheetRegister','esheetLookup','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy'].includes(action) || (['list','get','add','update','remove'].includes(action) && payload.collection==='teacherAttendance' && activeRole()==='school') || /^feeLedger(?:Read|Issue|Pay|Reverse)$/.test(action) || action === 'bulkAttendance' || action === 'clearStudentAttendanceDate' || (['list','add'].includes(action) && payload.collection === 'notifications' && activeRole()==='school' && !!sessionStorage.getItem('lama_school_admin_auth')) || action === 'syllabusAdminReadPlan' || action === 'pingTeacher' || action === 'getSchoolConfig' || action === 'getSchoolClassOptions' || action === 'getTeacherManagementBootstrap' || action === 'addTeacher' || (['list','get','add','create','update','remove','delete'].includes(action) && payload.collection === 'teachers') || (action === 'list' && ['students','attendance'].includes(payload.collection) && (activeRole()==='school' && (getSession()?.role === 'school' || !!sessionStorage.getItem('lama_school_admin_auth'))));
     const session = schoolScoped ? (getSession('school') || getSession()) : getSession();
     const body = Object.assign({action}, authFieldsFor(session), payload);
     // Administrator login can be token-only: never require or fabricate a school API key.
@@ -134,6 +134,11 @@ const LamaAPI = (() => {
     getActiveSchool,getVerifiedSchoolConfig,updateSchoolConfig,deriveShortCode,
     getDashboardStats:async()=> (await callApi('getDashboardStats',{},'GET')).stats,
     // Pilot ledger: keep requestId and the exact payload for uncertain retries.
+    financeRead:async()=> (await callApi('financeRead',{},'POST')).result,
+    financePeople:async()=> (await callApi('financePeople',{},'POST')).result,
+    financeAdd:async(type,record)=> (await callApi('financeAdd',{type,record},'POST')).result,
+    financeVoid:async(type,id)=> (await callApi('financeVoid',{type,id},'POST')).result,
+    financeSavePerson:async(name,personRole)=> (await callApi('financeSavePerson',{name,personRole},'POST')).result,
     feeLedgerRead:async()=> (await callApi('feeLedgerRead',{},'POST')).result,
     feeLedgerIssue:async(requestId,request)=> (await callApi('feeLedgerIssue',{requestId,request},'POST')).result,
     feeLedgerPay:async(requestId,request)=> (await callApi('feeLedgerPay',{requestId,request},'POST')).result,
@@ -170,7 +175,7 @@ const LamaAPI = (() => {
     listSyllabusPlans:async()=>(await callApi('syllabusListPlans',{},'POST')).plans,
     getAdminSyllabusPlan:async planId=>{const data=await callApi('syllabusAdminReadPlan',{planId},'POST');return {plan:data.plan,audit:data.audit};},
     getPublishedSyllabusPlan:async planId=>(await callApi('syllabusPublishedPlans',{planId},'POST')).plan,
-    list:async collection=>(await callApi('list',{collection},['teachers','students','attendance','resources','homework','teacherAttendance'].includes(collection)?'POST':'GET')).records,
+    list:async collection=>(await callApi('list',{collection},['fees','teachers','students','attendance','resources','homework','teacherAttendance'].includes(collection)?'POST':'GET')).records,
     get:async(collection,id)=>(await callApi('get',{collection,id},'GET')).record,
     clearStudentAttendanceDate:async(date,className,previewOnly,confirmText)=>(await callApi('clearStudentAttendanceDate',{date,className,previewOnly,confirmText})).result,
     bulkDeleteStudents:async ids=>(await callApi('bulkDeleteStudents',{ids})).result,

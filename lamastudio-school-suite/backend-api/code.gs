@@ -109,9 +109,12 @@ const COLLECTIONS = {
         tab: 'Homework',
         headers: ['id', 'class', 'subject', 'title', 'description', 'dueDate', 'assignedBy', 'createdAt', 'section', 'teacherId', 'batchId', 'batchHash']
     },
+    expenses: {tab:'Expenses',headers:['id','date','amount','category','description','paymentMethod','reference','vendor','personId','personName','personRole','recordedByAdminId','recordedByAdminName','createdAt','voidedAt','voidedBy']},
+    income: {tab:'Income',headers:['id','date','amount','category','description','paymentMethod','reference','vendor','personId','personName','personRole','recordedByAdminId','recordedByAdminName','createdAt','voidedAt','voidedBy']},
+    financePersons: {tab:'FinancePersons',headers:['id','name','role','status','createdAt']},
     fees: {
         tab: 'Fees',
-        headers: ['id', 'studentId', 'studentName', 'class', 'amount', 'date', 'status', 'method', 'createdAt', 'receivedByAdminId', 'receivedByAdminName']
+        headers: ['id', 'studentId', 'studentName', 'class', 'amount', 'date', 'status', 'method', 'createdAt', 'receivedByAdminId', 'receivedByAdminName','financePersonId','financePersonName','financePersonRole']
     },
     datesheet: {
         tab: 'DateSheet',
@@ -989,6 +992,7 @@ function teacherStudentAccess_(ctx,record){
 }
 
 function checkPermission(ctx, action, collection) {
+    if(['expenses','income','financePersons'].includes(collection))throw Error('Use the verified Finance Center actions.');
     if(collection==='homeworkCompletion')throw Error('Use dedicated homework completion actions.');
     if (['nonTeachingStaff','staffAttendancePolicy'].indexOf(collection)!==-1) throw Error('Use the dedicated staff management actions.');
     if (ctx.role === 'school') return; // full access, unchanged
@@ -1150,6 +1154,10 @@ function addRecord(ctx, collection, record) {
     if (collection === 'fees' && ctx.role === 'school' && ctx.auditActor) {
         full.receivedByAdminId = ctx.auditActor.id;
         full.receivedByAdminName = ctx.auditActor.name;
+        if(String(full.status||'').toLowerCase()==='paid'){
+            const person=lamaFinancePerson_(ctx.ss,ctx.schoolId,String(record.financePersonId||('admin:'+ctx.auditActor.id)));
+            full.financePersonId=person.id;full.financePersonName=person.name;full.financePersonRole=person.role;
+        }else{full.financePersonId='';full.financePersonName='';full.financePersonRole='';}
     }
     if (collection === 'students' && !full.apiKey) full.apiKey = Utilities.getUuid();
     if (collection === 'students' && !full.password) full.password = full.enrlNo || id;
@@ -1926,10 +1934,11 @@ function handleRequest(params) {
         if (params.campusId && String(params.campusId) !== 'main' && ['ownerListCampuses','ownerSaveCampus','ownerListCampusRecords','ownerSaveCampusRecord'].indexOf(action) === -1) {
             throw new Error('Campus-specific operations are not enabled yet. Existing main-campus records were not accessed.');
         }
+        if (['financeRead','financePeople','financeAdd','financeVoid','financeSavePerson'].includes(action))return {status:'success',result:lamaFinanceAction_(params)};
         if (['esheetCapability','esheetRegister','esheetLookup'].includes(action)) return {status:'success',result:lamaESheetAction_(params)};
         // Authenticate school administrators before resolving teacher-management credentials.
         // The API key remains server-side and is never returned to the browser.
-        const teacherScoped = /^feeLedger(?:Read|Issue|Pay|Reverse)$/.test(action) || action === 'bulkAttendance' || action === 'clearStudentAttendanceDate' || (['list','add'].indexOf(action)!==-1 && params.collection === 'notifications') || action === 'syllabusSchoolProgress' || action === 'syllabusAdminProgress' || action === 'syllabusCreateDraft' || action === 'syllabusChangeStatus' || action === 'syllabusListPlans' || action === 'syllabusAdminReadPlan' || action === 'pingTeacher' || action === 'getSchoolConfig' || action === 'getTeacherManagementBootstrap' || action === 'getSchoolClassOptions' || action === 'addTeacher' ||
+        const teacherScoped = (['list','get','add','update','remove'].includes(action)&&params.collection==='fees'&&(params.role||'school')==='school') || /^feeLedger(?:Read|Issue|Pay|Reverse)$/.test(action) || action === 'bulkAttendance' || action === 'clearStudentAttendanceDate' || (['list','add'].indexOf(action)!==-1 && params.collection === 'notifications') || action === 'syllabusSchoolProgress' || action === 'syllabusAdminProgress' || action === 'syllabusCreateDraft' || action === 'syllabusChangeStatus' || action === 'syllabusListPlans' || action === 'syllabusAdminReadPlan' || action === 'pingTeacher' || action === 'getSchoolConfig' || action === 'getTeacherManagementBootstrap' || action === 'getSchoolClassOptions' || action === 'addTeacher' ||
             (['list','get','add','update','remove','delete'].indexOf(action) !== -1 && params.collection === 'teachers') ||
             (action === 'list' && ['students','attendance'].indexOf(params.collection) !== -1 && (params.role || 'school') === 'school') || (['list','get','add','update','remove'].indexOf(action)!==-1 && params.collection==='teacherAttendance' && (params.role||'school')==='school');
         if (teacherScoped && params.token && params.schoolId && (params.role || 'school') === 'school') {
@@ -2303,7 +2312,7 @@ function doGet(e) {
     if (!params.action || params.action === 'health') {
         return jsonOut({ status: 'success', app: 'LamaStudio School Suite', message: 'Backend is running', build: 'admin-subscription-2026-10-25' });
     }
-    const blocked=['adminResendSchoolApproval','adminPurgeTestSchool','adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
+    const blocked=['financeRead','financePeople','financeAdd','financeVoid','financeSavePerson','adminResendSchoolApproval','adminPurgeTestSchool','adminSchoolAccount','esheetCapability','esheetRegister','esheetLookup','lessonPlanner','studentHomeworkCompletion','studentHomeworkSetCompletion','homeworkCompletionReport','saveSchoolWorkingWeek','planningSaveBatch','staffAdminDirectory','staffAdminSave','staffSavePolicy','staffLogin','staffOwnAttendance','teacherHomeworkBatch','teacherUpdateStudentProfile','feeLedgerRead','feeLedgerIssue','feeLedgerPay','feeLedgerReverse','requestAdministratorRecovery','completeAdministratorRecovery','requestSchoolPasswordRecovery','completeSchoolPasswordRecovery','syllabusReassignProgress','syllabusSchoolProgress','syllabusAdminProgress','syllabusTeacherProgress','syllabusCreateDraft','syllabusChangeStatus','syllabusListPlans','syllabusAdminReadPlan','syllabusPublishedPlans','bulkDeleteStudents','waConnect','waDisconnect','waSendTemplates','schoolAdminSetup','adminSaveSchoolUser','adminSetSubscription','adminSetStatus','adminResetPassword','register','requestSchoolRegistration','reviewSchoolApplication','activateSchoolApplication','updateSchoolConfig','pingTeacher','acknowledgePing','addTeacher','bulkAttendance','importStudentsBatch','previewStudentIds','applyStudentIds','add','update','remove'];
     if(blocked.indexOf(params.action)!==-1)return jsonOut({status:'error',message:'POST required for this action.'});
     return jsonOut(handleRequest(params));
 }
@@ -3395,4 +3404,86 @@ function lamaAdminPurgeTestSchool_(p){
         log.appendRow([new Date().toISOString(),id,'PURGE_COMPLETED',details]);
         return {schoolId:id,registryRemoved:true,databaseTrashed:true,driveDisposition:'trash'};
     }finally{lock.releaseLock()}
+}
+
+// Finance Center: private, verified school-admin access. Existing Fees and
+// fee-ledger pilot are kept separate; no automatic migration or double counting.
+function lamaFinanceRows_(ss,collection){
+ const x=getCollectionSheet({ss},collection),i=x.headers.indexOf('id');
+ return x.sheet.getDataRange().getValues().slice(1).filter(r=>r[i]).map(r=>rowToRecord(x.headers,r));
+}
+function lamaFinanceText_(v,max){
+ const s=String(v==null?'':v).trim();
+ if(s.length>max||/^[=+@]/.test(s)||/^-\d/.test(s))throw Error('Invalid or unsafe text field.');
+ return s;
+}
+function lamaFinanceDate_(v){
+ if(v instanceof Date&&!isNaN(v))return Utilities.formatDate(v,'Asia/Karachi','yyyy-MM-dd');
+ const x=String(v||'').trim(),m=x.match(/^(\d{4}-\d{2}-\d{2})(?:T.*)?$/);
+ if(m){const d=new Date(m[1]+'T00:00:00Z');if(!isNaN(d)&&d.toISOString().slice(0,10)===m[1])return m[1]}
+ const p=x.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);return p?lamaFinanceDate_(p[3]+'-'+p[2]+'-'+p[1]):'';
+}
+function lamaFinancePeople_(ss,schoolId){
+ const r=findSchoolRow(getRegistrySheet(),x=>String(x.schoolId)===String(schoolId));if(!r)throw Error('School unavailable.');
+ const out=[];
+ const push=(id,name,role,active=true)=>{if(id&&name)out.push({id:String(id),name:String(name),role:String(role),active:!!active})};
+ // Actual named people come from administrator and teacher records, or a school-maintained directory.
+ for(const a of adminUsers(schoolId).items){const x=a.obj;push('admin:'+x.id,x.displayName||x.username,'Administrator',x.status==='Active')}
+ for(const t of lamaFinanceRows_(ss,'teachers'))push('teacher:'+t.id,t.name,'Teacher',String(t.status||'Active')==='Active');
+ for(const p of lamaFinanceRows_(ss,'financePersons'))push(p.id,p.name,p.role,p.status==='Active');
+ return out;
+}
+function lamaFinancePerson_(ss,schoolId,id){
+ const p=lamaFinancePeople_(ss,schoolId).find(x=>x.id===id&&x.active);
+ if(!p)throw Error('Choose an active person from this school.');
+ return p;
+}
+function lamaFinanceAction_(p){
+ if((p.role||'school')!=='school')throw Error('Verified school administrator required.');
+ const actor=verifySchoolAdminToken(p),school=findSchoolRow(getRegistrySheet(),r=>String(r.schoolId)===String(p.schoolId));
+ if(!school||school.obj.status!=='Active')throw Error('School not active.');
+ const schoolId=String(p.schoolId),ss=SpreadsheetApp.openById(school.obj.sheetId);
+ if(p.action==='financePeople')return {people:lamaFinancePeople_(ss,schoolId),actorId:'admin:'+actor.id};
+ if(p.action==='financeRead'){
+  const people=lamaFinancePeople_(ss,schoolId),map=new Map(people.map(x=>[x.id,x]));
+  const entries=['expenses','income'].flatMap(type=>lamaFinanceRows_(ss,type).filter(x=>!x.voidedAt).map(x=>({id:String(x.id),date:lamaFinanceDate_(x.date),type,amount:Number(x.amount),category:String(x.category||''),description:String(x.description||''),paymentMethod:String(x.paymentMethod||''),reference:String(x.reference||''),vendor:String(x.vendor||''),personId:String(x.personId||''),personName:String(x.personName||''),personRole:String(x.personRole||'')})));
+  const fees=lamaFinanceRows_(ss,'fees').filter(f=>String(f.status||'').trim().toLowerCase()==='paid').map(f=>{
+    const id=String(f.financePersonId||(f.receivedByAdminId?'admin:'+f.receivedByAdminId:''));
+    const person=map.get(id);
+    return {id:String(f.id),date:lamaFinanceDate_(f.date),type:'fees',amount:Number(f.amount),category:'Fee receipt',description:String(f.studentName||'Student fee'),paymentMethod:String(f.method||''),reference:String(f.id),vendor:'',personId:id,personName:String(f.financePersonName||f.receivedByAdminName||person?.name||''),personRole:String(f.financePersonRole||person?.role||'')};
+  });
+  return {schoolName:String(school.obj.name||''),people,actorId:'admin:'+actor.id,entries:entries.concat(fees),writable:!subscriptionView(school.obj).readOnly,feePilotSeparate:!!ss.getSheetByName('FeeLedgerJournalV1')};
+ }
+ assertSchoolWritable(schoolId);
+ const lock=LockService.getScriptLock();lock.waitLock(20000);
+ try{
+  const current=verifySchoolAdminToken(p);if(current.id!==actor.id)throw Error('Administrator changed.');
+  assertSchoolWritable(schoolId);
+  if(p.action==='financeSavePerson'){
+   const name=lamaFinanceText_(p.name,100),role=String(p.personRole||'');
+   if(!name||!['Owner','Principal','Administrator','Teacher','Accountant','Other'].includes(role))throw Error('Enter a name and role.');
+   const existing=lamaFinancePeople_(ss,schoolId).find(x=>x.name.trim().toLowerCase()===name.toLowerCase()&&x.role===role&&x.active);
+   if(existing)throw Error('This person and role already exist.');
+   const x=getCollectionSheet({ss},'financePersons'),record={id:genId('finperson'),name,role,status:'Active',createdAt:new Date().toISOString()};
+   x.sheet.appendRow(recordToRow(x.headers,record));writeAudit(ss,schoolId,actor,'add','financePersons',record.id,null,record);return {person:record};
+  }
+  const type=String(p.type||'');if(!['expenses','income'].includes(type))throw Error('Invalid finance transaction type.');
+  const x=getCollectionSheet({ss},type);
+  if(p.action==='financeAdd'){
+   const r=p.record||{},person=lamaFinancePerson_(ss,schoolId,String(r.personId||'')),date=lamaFinanceDate_(r.date),amount=Number(r.amount);
+   if(!date||!Number.isFinite(amount)||amount<=0||amount>1000000000||Math.abs(amount*100-Math.round(amount*100))>0.00001)throw Error('Enter a valid date and positive amount with up to two decimal places.');
+   const record={id:genId(type==='income'?'inc':'exp'),date,amount:Math.round(amount*100)/100,category:lamaFinanceText_(r.category,100),description:lamaFinanceText_(r.description,500),paymentMethod:lamaFinanceText_(r.paymentMethod,60),reference:lamaFinanceText_(r.reference,100),vendor:lamaFinanceText_(r.vendor,150),personId:person.id,personName:person.name,personRole:person.role,recordedByAdminId:actor.id,recordedByAdminName:actor.name,createdAt:new Date().toISOString()};
+   if(!record.category||!record.paymentMethod)throw Error('Category and payment method required.');
+   x.sheet.appendRow(recordToRow(x.headers,record));writeAudit(ss,schoolId,actor,'add',type,record.id,null,record);return {record};
+  }
+  if(p.action==='financeVoid'){
+   const id=String(p.id||''),rows=x.sheet.getDataRange().getValues(),i=x.headers.indexOf('id'),idx=rows.findIndex((r,n)=>n>0&&String(r[i])===id);
+   if(idx<1)throw Error('Transaction not found in this school.');
+   const before=rowToRecord(x.headers,rows[idx]);if(before.voidedAt)throw Error('Transaction already voided.');
+   const after=Object.assign({},before,{voidedAt:new Date().toISOString(),voidedBy:actor.id});
+   writeAudit(ss,schoolId,actor,'void',type,id,before,after);
+   x.sheet.getRange(idx+1,1,1,x.headers.length).setValues([recordToRow(x.headers,after)]);return {voided:true,id};
+  }
+  throw Error('Unknown finance action.');
+ }finally{lock.releaseLock()}
 }

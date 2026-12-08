@@ -6,7 +6,7 @@
 <title id="pageTitle">Fee Collection</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="../assets/css/config.css">
-<script src="../js/api-client.js?v=20261119ledger"></script>
+<script src="../js/api-client.js?v=20261208finance"></script>
 <style>
 :root{color-scheme:dark}body{background:#081221;color:#e7f0f8;font-family:Inter,ui-sans-serif,system-ui,sans-serif}main{max-width:1240px!important}section.cyber-card,section.cyber-card-emerald{background:linear-gradient(145deg,#122238,#0d1a2d);border:1px solid #29425a;box-shadow:0 14px 35px #02091440;border-radius:22px}input,select{min-height:40px}button{transition:filter .18s,transform .18s}button:hover{filter:brightness(1.12)}button:active{transform:scale(.99)}#classFeeGrid label{display:flex;flex-direction:column;gap:4px;background:#152b40;border:1px solid #33526c;padding:12px;border-radius:14px;font-weight:700}#classFeeGrid input{font-size:15px;font-weight:700}#bulkMessage{font-weight:650}.r3-sub{color:#9cb3c8;font-size:12px}.r3-top{background:linear-gradient(110deg,#065f56,#0e5678);border-radius:18px;padding:17px 20px;color:white}.r3-date{letter-spacing:.3px}body.light-mode{background:#f1f6fa;color:#172b40;color-scheme:light}body.light-mode section.cyber-card,body.light-mode section.cyber-card-emerald{background:#fff;border-color:#c9d9e5;box-shadow:0 10px 26px #233f5d14}body.light-mode input,body.light-mode select{background:#f8fbff!important;color:#13283e!important;border-color:#b7ccda!important}body.light-mode .text-slate-400,body.light-mode .text-slate-500,body.light-mode .text-slate-300{color:#4e6379!important}body.light-mode #classFeeGrid label{background:#f1f8fd;color:#24394f;border-color:#cadfe9}body.light-mode .bg-slate-900,body.light-mode .bg-slate-950{background:#edf4fa!important}body.light-mode .text-white{color:#17324a!important}body.light-mode .r3-top .text-white{color:#fff!important}body.light-mode header a,body.light-mode header button{color:#fff!important}body.light-mode #classFeeGrid input{color:#102d43!important}body.light-mode td{color:#1e364c}body.light-mode .text-amber-300{color:#9a5a04!important}@media(max-width:640px){section.cyber-card,section.cyber-card-emerald{padding:15px!important}#classFeeGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
@@ -64,7 +64,7 @@
                 </select>
                 <input type="month" id="inMonth" aria-label="Fee month" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white">
                 <input type="date" id="inDate" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white">
-                <select id="inMethod" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white">
+                <select id="feeCollector" aria-label="Fees received by" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"><option value="">Recorded administrator (default)</option></select><select id="inMethod" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white">
                     <option>Cash</option><option>EasyPaisa</option><option>JazzCash</option><option>Bank Transfer</option><option>Cheque</option>
                 </select>
             </div>
@@ -241,7 +241,7 @@
             const student=allStudents.find(s=>String(s.id)===String(studentId));
             const btn=document.querySelector('button[onclick="addFee()"]'); btn.disabled=true;
             try {
-                await LamaAPI.add(FEES,{studentId,studentName:student?.name||'',enrlNo:student?.enrlNo||'',class:studentClassValue(student),amount,date:toISODate($('inDate').value),feeMonth:$('inMonth').value,status:$('inStatus').value,method:$('inMethod').value});
+                await LamaAPI.add(FEES,{studentId,studentName:student?.name||'',enrlNo:student?.enrlNo||'',class:studentClassValue(student),amount,date:toISODate($('inDate').value),feeMonth:$('inMonth').value,status:$('inStatus').value,method:$('inMethod').value,financePersonId:$('feeCollector').value});
                 $('inAmount').value=''; await renderFees();
             }catch(e){alert('Could not save fee entry: '+(e?.message||'Please try again.'));}finally{btn.disabled=false;}
         }
@@ -261,7 +261,7 @@
             w.document.write(`<!doctype html><html><head><title>Filtered Fee Register</title><style>@page{size:A4;margin:12mm}body{font:12px Arial,sans-serif}h1{font-size:17px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #555;padding:6px;text-align:left}th{background:#eee}</style></head><body><h1>${esc($('headerSchoolName').textContent)} — Fee Register</h1><p>${visibleFees.length} records · Generated ${esc(dateDDMMYYYY(localDate()))}</p><table><thead><tr><th>Student</th><th>Enrollment</th><th>Class</th><th>Amount</th><th>Date</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);w.document.close();w.focus();w.print();
         }
         async function init(){
-            try {await renderHeader();await populateStudentSelect();initBulk();await renderFees(); if(!allStudents.length)$('classSummary').textContent='No student records returned. Check your School Admin session and Students API.';}
+            try {await renderHeader();try{const r=await LamaAPI.financePeople();for(const p of r.people.filter(x=>x.active)){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+' — '+p.role;$('feeCollector').append(o)}$('feeCollector').value=r.actorId}catch(_){}await populateStudentSelect();initBulk();await renderFees(); if(!allStudents.length)$('classSummary').textContent='No student records returned. Check your School Admin session and Students API.';}
             catch(e){$('filterCount').textContent='Could not load fee records: '+(e?.message||'Unknown error');}
         }
         ['filterSearch','filterClass','filterStatus','filterMethod','filterFrom','filterTo','filterSort','filterMin','filterMax'].forEach(id=>$(id).addEventListener(id==='filterSearch'||id==='filterMin'||id==='filterMax'?'input':'change',renderFiltered));

@@ -1223,6 +1223,15 @@ function updateRecord(ctx, collection, id, patch) {
                 // Receipt attribution belongs to the original collector; corrections remain in AuditLog.
                 delete patch.receivedByAdminId;
                 delete patch.receivedByAdminName;
+                const wasPaid=String(existing.status||'').trim().toLowerCase()==='paid';
+                const willBePaid=String(patch.status===undefined?existing.status:patch.status||'').trim().toLowerCase()==='paid';
+                const requestedPerson=patch.financePersonId;
+                delete patch.financePersonId;delete patch.financePersonName;delete patch.financePersonRole;
+                if(willBePaid&&!wasPaid&&ctx.auditActor){
+                    const person=lamaFinancePerson_(ctx.ss,ctx.schoolId,String(requestedPerson||('admin:'+ctx.auditActor.id)));
+                    patch.financePersonId=person.id;patch.financePersonName=person.name;patch.financePersonRole=person.role;
+                    patch.receivedByAdminId=ctx.auditActor.id;patch.receivedByAdminName=ctx.auditActor.name;
+                }
             }
             if(collection==='teachers'){
                 const allowed=['name','email','subject','assignedClass','assignedSection','contact','status','cnic','dob','gender','qualification','joiningDate','address','emergencyContact','experience','photo','medicalNotes','designation'];
@@ -3461,7 +3470,7 @@ function lamaFinanceAction_(p){
   assertSchoolWritable(schoolId);
   if(p.action==='financeSavePerson'){
    const name=lamaFinanceText_(p.name,100),role=String(p.personRole||'');
-   if(!name||!['Owner','Principal','Administrator','Teacher','Accountant','Other'].includes(role))throw Error('Enter a name and role.');
+   if(!name||!['Owner','Principal','Owner & Principal','Administrator','Teacher','Accountant','Other'].includes(role))throw Error('Enter a name and role.');
    const existing=lamaFinancePeople_(ss,schoolId).find(x=>x.name.trim().toLowerCase()===name.toLowerCase()&&x.role===role&&x.active);
    if(existing)throw Error('This person and role already exist.');
    const x=getCollectionSheet({ss},'financePersons'),record={id:genId('finperson'),name,role,status:'Active',createdAt:new Date().toISOString()};

@@ -7,6 +7,7 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="../../assets/css/config.css">
 <script src="../../js/api-client.js"></script>
+<script src="../../js/quaid-day-offer.js?v=20261225"></script>
 </head>
 <body class="bg-[#0b0f19] text-slate-100 font-sans min-h-screen">
 
@@ -53,7 +54,7 @@
             </select>
         </div>
 
-        <section class="cyber-card rounded-xl p-4 text-xs text-slate-300">New schools receive a 30-day trial. Existing schools without a subscription classification remain unchanged until you assign one. Expired trials and paid plans are read-only; school data is never deleted.</section>
+        <section class="cyber-card rounded-xl p-4 text-xs text-slate-300">New schools normally receive a 30-day trial. Applications submitted on 25 December 2026 (Pakistan time) qualify for one year free when approved. Existing schools without a subscription classification remain unchanged until you assign one. Expired trials and paid plans are read-only; school data is never deleted.</section>
         <!-- Schools Table -->
         <section class="cyber-card rounded-2xl p-5 space-y-3 overflow-x-auto">
             <h2 class="text-xs font-black uppercase text-slate-300">Registered Schools</h2>
@@ -153,7 +154,7 @@
                     <td>${s.type || '-'} / ${s.level || '-'}</td>
                     <td class="text-center">${s.studentCount}</td>
                     <td class="text-center">${s.teacherCount}</td>
-                    <td><b>${escapeHtml(s.subscription?.type || 'Unclassified')}</b><br><span class="text-[10px] text-slate-400">${escapeHtml((s.subscription?.end || '').slice(0,10) || 'No expiry')}</span>${s.subscription?.readOnly ? '<br><span class="text-rose-400">Read-only</span>' : ''}</td>
+                    <td><b>${escapeHtml(LamaQuaidOffer.label(s.subscription))}</b><br><span class="text-[10px] text-slate-400">${escapeHtml((s.subscription?.end || '').slice(0,10) || 'No expiry')}</span>${s.subscription?.readOnly ? '<br><span class="text-rose-400">Read-only</span>' : ''}</td>
                     <td><span class="text-[9px] font-bold uppercase px-2 py-0.5 rounded ${s.status === 'Active' ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}">${s.status}</span></td>
                     <td class="text-[10px] text-slate-500">${(s.createdAt || '').slice(0, 10)}</td>
                     <td class="text-right space-x-1 whitespace-nowrap">
@@ -185,11 +186,13 @@
 
 
         function escapeApplicationText(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-        let pendingApplications=[];
+        let pendingApplications=[],allApplications=[];
+        async function applyQuaidDayOffer(a,id){return LamaQuaidOffer.grant(a,id,()=>LamaAPI.adminListSchools(),(schoolId,details)=>LamaAPI.adminSetSubscription(schoolId,details));}
         async function loadApplications(){
           const el=document.getElementById('applicationList');el.textContent='Loading requests...';
           try{
             const requests=await LamaAPI.adminApplications();
+            allApplications=requests;
             pendingApplications=requests.filter(x=>x.status==='Pending Approval');
             document.getElementById('requestCount').textContent=pendingApplications.length;
             if(!requests.length){el.textContent='No registration requests yet.';return;}
@@ -198,17 +201,21 @@
               <div>${escapeApplicationText(x.adminEmail)} · ${escapeApplicationText(x.type)} · ${escapeApplicationText(x.level)} · ${escapeApplicationText(x.plan)}</div>
               <div>${escapeApplicationText(x.principal)} · ${escapeApplicationText(x.phone)} · ${escapeApplicationText(x.address)}</div>
               <p class="text-slate-400">${escapeApplicationText(x.requirements)}</p>
-              ${x.status==='Pending Approval'?`<div class="flex gap-2"><button data-review="${escapeApplicationText(x.requestId)}" data-decision="Approve" class="bg-emerald-700 rounded-lg px-3 py-2 font-bold">Approve & Email Activation</button><button data-review="${escapeApplicationText(x.requestId)}" data-decision="Reject" class="bg-red-800 rounded-lg px-3 py-2">Reject</button></div>`:''}
+              ${LamaQuaidOffer.eligible(x)?'<p class="text-emerald-300 font-bold">Quaid Day — eligible for 1 year FREE</p>':''}
+              ${x.status==='Pending Approval'?`<div class="flex gap-2"><button data-review="${escapeApplicationText(x.requestId)}" data-decision="Approve" class="bg-emerald-700 rounded-lg px-3 py-2 font-bold">${LamaQuaidOffer.eligible(x)?'Approve + 1 year free':'Approve & Email Activation'}</button><button data-review="${escapeApplicationText(x.requestId)}" data-decision="Reject" class="bg-red-800 rounded-lg px-3 py-2">Reject</button></div>`:''}
+              ${x.status==='Active'&&x.schoolId&&LamaQuaidOffer.eligible(x)?`<button data-grant="${escapeApplicationText(x.requestId)}" class="bg-teal-700 rounded-lg px-3 py-2 font-bold">Verify / grant free offer</button>`:''}
               ${x.notification?'<p class="text-amber-300">'+escapeApplicationText(x.notification)+'</p>':''}
             </div>`).join('');
           }catch(err){el.textContent='Unable to load applications: '+err.message;}
         }
         document.getElementById('applicationList').addEventListener('click',async e=>{
+          const grant=e.target.closest('button[data-grant]');if(grant){const a=allApplications.find(x=>x.requestId===grant.dataset.grant);if(!a||!confirm('Verify and grant the qualifying one-year free offer?'))return;grant.disabled=true;try{await applyQuaidDayOffer(a,a.schoolId);alert('Quaid Day free subscription confirmed.');await loadApplications();try{await loadStats();renderSchools();}catch(_){}}catch(err){alert('Free subscription not confirmed: '+err.message);grant.disabled=false;}return;}
           const btn=e.target.closest('button[data-review]');if(!btn)return;
           const decision=btn.dataset.decision,id=btn.dataset.review;
-          if(!confirm(decision+' this school application?'))return;
+          const a=allApplications.find(x=>x.requestId===id),offer=decision==='Approve'&&LamaQuaidOffer.eligible(a);
+          if(!confirm(decision+' this school application?'+(offer?' This includes the one-year free offer.':'')))return;
           btn.disabled=true;
-          try{await LamaAPI.reviewSchoolApplication(id,decision);await loadApplications();}
+          try{const result=await LamaAPI.reviewSchoolApplication(id,decision);if(offer){try{if(result?.status==='Active'&&result.schoolId){await applyQuaidDayOffer(a,result.schoolId);alert('School approved. Quaid Day free subscription confirmed.');}else{alert('Approval recorded. Free offer pending school activation.');}}catch(err){alert('School approved, but free subscription not confirmed: '+err.message+' Use Verify / grant free offer after reviewing the school.');}}await loadApplications();try{await loadStats();renderSchools();}catch(_){}}
           catch(err){alert('Approval failed: '+err.message);btn.disabled=false;}
         });
 

@@ -632,10 +632,10 @@ function updateSchoolBoardAccountControls(){
         try{
           const details=await LamaAPI.getSubscriptionStatus();
           content.replaceChildren();
-          for(const [label,value] of [['Plan',details.type],['Start',details.start],['End',details.end],['Price',details.price],['Status',details.expired?'Expired — read only':'Active / not expired']]){
+          for(const [label,value] of [['Plan',details.reference==='QUAID-DAY-2026'?'Quaid Day — 1 year free':details.type],['Start',details.start],['End',details.end],['Price',details.price],['Status',details.expired?'Expired — read only':'Active / not expired']]){
             const line=document.createElement('p');
             line.style.margin='8px 0';
-            line.textContent=label+': '+(value||'Not specified');
+            line.textContent=label+': '+(label==='Price'&&details.reference==='QUAID-DAY-2026'?'Rs. 0':(value||'Not specified'));
             content.appendChild(line);
           }
         }catch(err){content.textContent='Unable to retrieve subscription: '+err.message}

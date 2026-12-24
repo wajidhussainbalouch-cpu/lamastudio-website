@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict');
+const q=require('../js/quaid-day-offer.js');
+(async()=>{
+ assert.equal(q.active(Date.parse('2026-12-24T18:59:59Z')),false);
+ assert.equal(q.active(Date.parse('2026-12-24T19:00:00Z')),true);
+ assert.equal(q.active(Date.parse('2026-12-25T18:59:59Z')),true);
+ assert.equal(q.active(Date.parse('2026-12-25T19:00:00Z')),false);
+ assert.equal(q.eligible({requestedAt:'2026-12-25'}),false);
+ assert.equal(q.eligible({requestedAt:'2026-12-26T01:00:00Z'}),false);
+ const application={requestedAt:'2026-12-24T19:00:00Z',adminEmail:'test@example.com'};
+ const school={schoolId:'test',adminEmail:'test@example.com',status:'Active',createdAt:'2026-12-27T19:01:00Z',subscription:{type:'Trial',start:'2026-12-27T19:01:00Z',end:'2027-01-26T19:01:00Z',price:'',notes:'',reference:''}};
+ let writes=0;const read=async()=>[school],write=async(id,d)=>{writes++;school.subscription={...d};return {subscription:school.subscription}};
+ await q.grant(application,'test',read,write);
+ assert.equal(school.subscription.start,'2026-12-28');assert.equal(school.subscription.end,'2027-12-27');assert.equal(school.subscription.reference,q.REF);assert.equal(writes,1);
+ await q.grant(application,'test',read,write);assert.equal(writes,1);
+ school.subscription={type:'Paid'};await assert.rejects(q.grant(application,'test',read,write));assert.equal(writes,1);
+ school.subscription={type:'Trial',start:'2026-12-27T19:01:00Z',end:'2027-12-27T19:01:00Z'};await assert.rejects(q.grant(application,'test',read,write));assert.equal(writes,1);
+ await assert.rejects(q.grant({...application,adminEmail:'someone-else@example.com'},'test',read,write));assert.equal(writes,1);
+ console.log('Quaid Day offer regression tests passed.');
+})().catch(error=>{console.error(error);process.exitCode=1;});
